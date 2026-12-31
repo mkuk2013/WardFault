@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WardFault — Hospital Failure Simulator</title>
+<meta name="description" content="WardFault injects failures into hospital software workflows — patient file mix-ups, wrong doses, lost lab reports, bed double-bookings, double charges — and shows whether the system catches them. All data is fictional.">
+<style>
+  :root{
+    --ink:#17242e; --muted:#5b6b76; --line:#d9e2e8; --bg:#f4f7f9; --card:#ffffff;
+    --teal:#0e7c86; --teal-dark:#0a5f67; --red:#c0392b; --red-bg:#fdeeec;
+    --green:#1e7d46; --green-bg:#e9f5ee; --amber:#9a6a00; --amber-bg:#fdf4e0;
+    --radius:10px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+  header{background:#0d2b33;color:#fff;padding:28px 20px 22px}
+  .wrap{max-width:1020px;margin:0 auto;padding:0 16px}
+  header .wrap{padding:0}
+  h1{margin:0;font-size:30px;letter-spacing:.2px}
+  h1 .fault{color:#ffb454}
+  .tagline{margin:6px 0 0;color:#c8dde2;font-size:15.5px;max-width:720px}
+  .badge{display:inline-block;margin-top:14px;padding:3px 10px;border:1px solid #2c5560;border-radius:999px;font-size:12.5px;color:#bfe3e9}
+  main{padding:22px 0 40px}
+  .controls{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:18px}
+  .switch{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+  .switch small{display:block;font-weight:400;color:var(--muted);font-size:12.5px}
+  .toggle{position:relative;width:54px;height:30px;flex:none}
+  .toggle input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:2}
+  .track{position:absolute;inset:0;background:#b9c6ce;border-radius:999px;transition:background .2s}
+  .track::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;background:#fff;border-radius:50%;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
+  .toggle input:checked + .track{background:var(--teal)}
+  .toggle input:checked + .track::after{left:27px}
+  .score{font-size:14px;color:var(--muted)}
+  .score strong{color:var(--ink);font-size:17px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;display:flex;flex-direction:column}
+  .card h2{margin:0 0 4px;font-size:18px}
+  .dept{font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--teal)}
+  .card p{margin:8px 0 14px;color:var(--muted);font-size:14.5px;flex:1}
+  button.run{align-self:flex-start;background:var(--teal);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer}
+  button.run:hover{background:var(--teal-dark)}
+  button.run:disabled{background:#9db8bd;cursor:wait}
+  .result{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;display:none}
+  .result.show{display:block}
+  .verdict{font-weight:700;padding:8px 12px;border-radius:8px;font-size:15px;margin-bottom:10px}
+  .verdict.caught{background:var(--green-bg);color:var(--green)}
+  .verdict.missed{background:var(--red-bg);color:var(--red)}
+  ol.steps{margin:0 0 12px;padding-left:20px;font-size:14px}
+  ol.steps li{margin:5px 0}
+  ol.steps li.fault{color:var(--red);font-weight:600}
+  ol.steps li.guard{color:var(--green);font-weight:600}
+  .recovery{background:var(--amber-bg);border:1px solid #ecd9a8;border-radius:8px;padding:10px 12px;font-size:14px}
+  .recovery strong{display:block;margin-bottom:4px;color:var(--amber)}
+  .recovery ul{margin:0;padding-left:18px}
+  footer{border-top:1px solid var(--line);padding:18px 0 30px;color:var(--muted);font-size:13.5px}
+  @media (max-width:560px){h1{font-size:25px}.controls{flex-direction:column;align-items:flex-start}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Ward<span class="fault">Fault</span></h1>
+    <p class="tagline">A hospital failure simulator. We deliberately break hospital software workflows — then check whether the system catches the fault before it reaches the patient.</p>
+    <span class="badge">All patients, staff and records below are fictional</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="controls">
+    <label class="switch">
+      <span class="toggle"><input type="checkbox" id="safeguards" checked><span class="track"></span></span>
+      <span>Safeguards <span id="sg-state">ON</span>
+        <small>Turn OFF to see what happens when the safety checks are missing.</small>
+      </span>
+    </label>
+    <div class="score" id="score">Scenarios run: <strong>0</strong> · Faults caught: <strong>0</strong> · Missed: <strong>0</strong></div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+</main>
+
+<footer>
+  <div class="wrap">
+    WardFault is an open-source testing and education tool. It is not a medical device and must never be used for real patient care.
+    Every name, record and amount in this demo is synthetic.
+  </div>
+</footer>
+
+<script>
+const SCENARIOS = [
+  {
+    id: "file-mixup",
+    dept: "Patient Records",
+    title: "Patient file mix-up",
+    summary: "Two patients with similar names are admitted on the same morning. A nurse opens the wrong file before giving medication.",
+    fault: "Nurse searches \"Ahmed R.\" and opens the file of Ahmed Raza (Bed 12) instead of Ahmed Rafiq (Bed 14).",
+    caughtSteps: [
+      "Admission creates two distinct records: Ahmed Rafiq (MRN-1041, Bed 14) and Ahmed Raza (MRN-1042, Bed 12).",
+      "Nurse scans the wristband of the patient in Bed 14 before medication.",
+      "System compares wristband MRN-1041 with the open file MRN-1042 — mismatch.",
+      "Medication screen locks and shows: \"Wrong patient file. Scanned MRN-1041, open file MRN-1042.\""
+    ],
+    missedSteps: [
+      "Admission creates two distinct records: Ahmed Rafiq (MRN-1041, Bed 14) and Ahmed Raza (MRN-1042, Bed 12).",
+      "Nurse opens Ahmed Raza's file and prepares medication from his chart.",
+      "No identity check is performed at the bedside.",
+      "Ahmed Rafiq receives medication prescribed for another patient."
+    ],
+    recovery: [
+      "Stop further doses and inform the treating doctor immediately.",
+      "Record the incident with both MRNs, time, and medication given.",
+      "Monitor the patient who received the wrong medication.",
+      "Re-verify both files and re-issue correct medication charts."
+    ]
+  },
+  {
+    id: "wrong-dose",
+    dept: "Pharmacy",
+    title: "Wrong medication dose",
+    summary: "A decimal point slips during order entry and a dose becomes ten times stronger than intended.",
+    fault: "Doctor intends 5 mg; the order is entered as 50 mg — a 10× overdose.",
+    caughtSteps: [
+      "Order entered: 50 mg for a patient whose safe range is 2.5–10 mg.",
+      "Dose-range check compares the order against the drug's safe limits.",
+      "Hard stop: \"50 mg exceeds the maximum single dose of 10 mg. Order blocked.\"",
+      "Pharmacist is alerted; the doctor corrects the order to 5 mg."
+    ],
+    missedSteps: [
+      "Order entered: 50 mg, with no dose-range validation.",
+      "Pharmacy dispenses exactly what the order says.",
+      "Nurse administers 50 mg — ten times the intended dose.",
+      "Patient suffers an avoidable adverse drug event."
+    ],
+    recovery: [
+      "Stop the medication and assess the patient immediately.",
+      "Give the appropriate reversal/monitoring protocol as directed by the doctor.",
+      "File an incident report and preserve the original order for review.",
+      "Add the drug's dose limits to the order-entry validation rules."
+    ]
+  },
+  {
+    id: "lab-report",
+    dept: "Laboratory",
+    title: "Lab report on the wrong patient",
+    summary: "A critical blood result is uploaded, but attached to another patient's file — and the real patient's result is delayed.",
+    fault: "Lab uploads Sara Khan's critical potassium result (6.8 mmol/L) to Sara Khann's file (one extra letter).",
+    caughtSteps: [
+      "Sample barcode LAB-7781 is scanned at upload.",
+      "System checks the barcode's MRN against the destination file — they differ.",
+      "Upload is rejected: \"Result belongs to MRN-2210, file opened is MRN-2219.\"",
+      "Critical-value alert fires to the correct patient's doctor within minutes."
+    ],
+    missedSteps: [
+      "Result is attached by name search, with no barcode/MRN verification.",
+      "Sara Khann's doctor sees a critical value that is not hers and starts unnecessary treatment.",
+      "Sara Khan's real critical result sits unseen in the wrong file.",
+      "Her treatment is delayed by hours — the dangerous outcome."
+    ],
+    recovery: [
+      "Move the result to the correct file and flag both records as corrected.",
+      "Alert both treating doctors by phone, not only through the system.",
+      "Review any treatment started from the wrong result.",
+      "Make barcode/MRN matching mandatory for result upload."
+    ]
+  },
+  {
+    id: "bed-double",
+    dept: "Admissions",
+    title: "Bed double-booking",
+    summary: "Two admission clerks assign the last ICU bed to two different patients at the same moment.",
+    fault: "Clerk A and Clerk B both see ICU Bed 7 as \"available\" and assign it within the same second.",
+    caughtSteps: [
+      "Both clerks open the bed board; ICU Bed 7 shows available.",
+      "Clerk A confirms the assignment — the bed record is locked with a version number.",
+      "Clerk B confirms a moment later; the version no longer matches.",
+      "Clerk B sees: \"ICU Bed 7 was just assigned. Next available: ICU Bed 9.\" No double-booking."
+    ],
+    missedSteps: [
+      "Both clerks assign ICU Bed 7; the second save silently overwrites the first.",
+      "Two patients are wheeled toward the same ICU bed.",
+      "One patient waits in the corridor while staff sort out the conflict manually.",
+      "Admission records for both patients are now unreliable."
+    ],
+    recovery: [
+      "Assign the second patient the next available ICU bed and document the change.",
+      "Reconcile both admission records against the physical bed state.",
+      "Add optimistic locking (version check) to bed assignment.",
+      "Show a live \"being assigned\" state on the bed board."
+    ]
+  },
+  {
+    id: "double-charge",
+    dept: "Billing",
+    title: "Double billing charge",
+    summary: "A payment request times out. The cashier retries — and the patient is charged twice for the same bill.",
+    fault: "Card payment succeeds, but the response times out. The cashier retries and a second charge goes through.",
+    caughtSteps: [
+      "Bill INV-3391 payment is submitted with idempotency key pay-3391-a1.",
+      "First charge succeeds; the response is lost in a network timeout.",
+      "Cashier retries — the system sees the same idempotency key.",
+      "Retry returns the original receipt instead of charging again. Patient charged once."
+    ],
+    missedSteps: [
+      "First charge succeeds; the response is lost in a network timeout.",
+      "Cashier retries with a brand-new payment request.",
+      "The card is charged a second time for bill INV-3391.",
+      "The patient discovers the double charge on their bank statement days later."
+    ],
+    recovery: [
+      "Refund the duplicate charge to the same card and issue a corrected receipt.",
+      "Mark INV-3391 as paid-once in the ledger with both transaction references.",
+      "Add idempotency keys to every payment submission.",
+      "Run a daily duplicate-charge report for the billing desk."
+    ]
+  }
+];
+
+const grid = document.getElementById("grid");
+const toggle = document.getElementById("safeguards");
+const sgState = document.getElementById("sg-state");
+const scoreEl = document.getElementById("score");
+let run = 0, caught = 0, missed = 0;
+
+function renderScore(){
+  scoreEl.innerHTML = `Scenarios run: <strong>${run}</strong> · Faults caught: <strong>${caught}</strong> · Missed: <strong>${missed}</strong>`;
+}
+
+toggle.addEventListener("change", () => {
+  sgState.textContent = toggle.checked ? "ON" : "OFF";
+});
+
+SCENARIOS.forEach(sc => {
+  const card = document.createElement("section");
+  card.className = "card";
+  card.innerHTML = `
+    <div class="dept">${sc.dept}</div>
+    <h2>${sc.title}</h2>
+    <p>${sc.summary}</p>
+    <button class="run" type="button">Run simulation</button>
+    <div class="result" aria-live="polite"></div>`;
+  const btn = card.querySelector("button.run");
+  const result = card.querySelector(".result");
+
+  btn.addEventListener("click", () => {
+    const safe = toggle.checked;
+    btn.disabled = true;
+    btn.textContent = "Simulating…";
+    result.className = "result";
+    result.innerHTML = "";
+
+    const steps = safe ? sc.caughtSteps : sc.missedSteps;
+    setTimeout(() => {
+      run++; safe ? caught++ : missed++;
+      renderScore();
+      const items = steps.map((s, i) => {
+        const cls = i === steps.length - 1 ? (safe ? "guard" : "fault") : "";
+        return `<li class="${cls}">${s}</li>`;
+      }).join("");
+      result.innerHTML = `
+        <div class="verdict ${safe ? "caught" : "missed"}">
+          ${safe ? "✓ Fault caught — patient protected" : "✗ Fault missed — harm reached the patient/bill"}
+        </div>
+        <ol class="steps">
+          <li class="fault">Injected fault: ${sc.fault}</li>
+          ${items}
+        </ol>
+        <div class="recovery"><strong>Correct recovery</strong>
+          <ul>${sc.recovery.map(r => `<li>${r}</li>`).join("")}</ul>
+        </div>`;
+      result.className = "result show";
+      btn.disabled = false;
+      btn.textContent = "Run again";
+    }, 650);
+  });
+
+  grid.appendChild(card);
+});
+</script>
+</body>
+</html>
